@@ -39,7 +39,9 @@
         if (lv %in% cond[[lv]])
           stop("Level '", lv, "' cannot be in its own conditioning set.")
       }
-      cl[[lv]] <- cond[[lv]]
+      # cl[lv] <- list(...) keeps an explicit NULL; cl[[lv]] <- NULL would
+      # delete the element and misalign 'cl' with 'levs'
+      cl[lv] <- list(cond[[lv]])
     }
   }
   cl

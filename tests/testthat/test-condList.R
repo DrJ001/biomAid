@@ -97,3 +97,10 @@ test_that(".condList: number of conditioned treatments correct", {
   nc_p <- sum(!vapply(cl_p, is.null, logical(1L)))
   expect_equal(nc_p, 3L)
 })
+
+test_that(".condList custom: an explicit NULL keeps the level in the list", {
+  cond <- list(T0 = NULL, T1 = "T0", T2 = c("T0", "T1"))
+  cl   <- biomAid:::.condList(c("T0", "T1", "T2"), "custom", cond)
+  expect_named(cl, c("T0", "T1", "T2"))
+  expect_equal(sum(!vapply(cl, is.null, logical(1L))), 2L)
+})
