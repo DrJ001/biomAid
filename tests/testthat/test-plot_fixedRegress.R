@@ -236,3 +236,24 @@ test_that("plot works with by = NULL (single Group = 'All')", {
   res$beta$T2[["Group"]] <- "All"
   expect_s3_class(plot_fixedRegress(res, type = "regress"), "ggplot")
 })
+
+# ---- Labels follow the slope estimator ---------------------------------
+
+test_that("axis label and caption name the slope estimator", {
+  res <- make_mock_freg()
+  res$method <- "fuller"
+  pq <- plot_fixedRegress(res, type = "quadrant", highlight = NULL)
+  pr <- plot_fixedRegress(res, type = "regress",  highlight = NULL)
+  expect_match(pq$labels$y, "Fuller-corrected")
+  expect_match(pr$labels$caption, "Fuller-corrected")
+  res$method <- "ols"
+  pq <- plot_fixedRegress(res, type = "quadrant", highlight = NULL)
+  expect_match(pq$labels$y, "OLS")
+  expect_no_match(pq$labels$y, "residual")
+})
+
+test_that("a result without 'method' still plots with a generic label", {
+  pq <- plot_fixedRegress(make_mock_freg(), type = "quadrant",
+                          highlight = NULL)
+  expect_match(pq$labels$y, "Adjusted index")
+})

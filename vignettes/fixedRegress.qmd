@@ -29,7 +29,12 @@ execute:
 library(biomAid)
 library(ggplot2)
 asreml_ok <- requireNamespace("asreml", quietly = TRUE)
-if (asreml_ok) library(asreml)
+if (asreml_ok) {
+  library(asreml)
+  # Set here, not only in the cached model chunk, so that it also applies
+  # when that chunk is loaded from the cache
+  asreml.options(trace = FALSE)
+}
 ```
 
 <img id="biomaid-logo" src="../man/figures/biomAid_logo.png" alt="biomAid"/>
@@ -42,8 +47,9 @@ if (asreml_ok) library(asreml)
 `fixedRegress()` is the **fixed-effects (BLUE) analogue** of `randomRegress()` and similar to `randomRegress()` it has also been set up generally. Again, to aid intepretation, we focus on decompositions of variety or gentoype BLUEs into two intepretable components when differing treatments or traits are appplied over groupings such as sites. 
 
 - **Baseline** — a genotype's unconditional BLUE at the reference level.
-- **Adjusted index** — the OLS residual from regressing the conditioned level's
-  BLUE on the baseline: the part not predictable from baseline performance.
+- **Adjusted index** — the part of a genotype's conditioned-level effect not
+  predictable from its baseline, estimated from a regression of the
+  conditioned level's BLUEs on the baseline BLUEs.
 
 Further details of these components meanings when traits or treatments are used can be found in the **Scope** section of the [Multivariate Random Regression](https://DrJ001.github.io/biomAid/randomRegress.html) vignette.
 
@@ -54,10 +60,10 @@ factor label. A `by` group here plays the role of a *section* there.
 | Feature | `fixedRegress()` | `randomRegress()` |
 |---------|-----------------|------------------|
 | Predicted values used | BLUEs (fixed effects) | BLUPs (random effects) |
-| Regression | OLS with intercept | G-matrix conditional (through origin) |
-| Response measure | OLS residual (adjusted index) | Conditional BLUP (adjusted) |
-| Requires G-matrix | No | Yes (FA model) |
-| Requires an FA decomposition | No | Yes (via `faSummary()`) |
+| Covariance defining the regression | Realised genetic covariance $\tilde{\mathbf G}$, estimated from the BLUEs and their variance matrix | REML G-matrix |
+| Slope | Fuller-corrected (default) or OLS, with intercept | $\mathbf G_{AA}^{-1}\mathbf G_{Aj}$ (through origin) |
+| Response measure | Adjusted index $\mathbf P(\hat{\boldsymbol\tau}_j - \hat{\boldsymbol\tau}_A\boldsymbol\beta)$ | Conditional BLUP (adjusted) |
+| SE / HSD from | Variance matrix of the BLUEs | Prediction error variance of the BLUPs |
 | Applicable model types | Any model with the levels in the fixed effects | FA or unstructured G models |
 
 `plot_fixedRegress()` visualises the result as a regression scatter plot or a
@@ -75,87 +81,145 @@ $j$ form a vector $\hat{\boldsymbol{\tau}}_{jk}$. Because BLUEs include the
 treatment fixed-effect mean, they are **not** zero-centred — the between-group
 level differences are part of the signal.
 
+Each BLUE is the true genotype effect plus estimation error,
+$\hat{\boldsymbol{\tau}}_{jk} = \boldsymbol{\tau}_{jk} + \boldsymbol{\varepsilon}_{jk}$.
+The errors have variance matrix $\mathbf{C}$, which `fixedRegress()` takes
+from `predict(..., vcov = TRUE)` one group at a time; $\mathbf{C}_{\ell m}$
+is the block for levels $\ell$ and $m$. From here on the group subscript $k$
+is dropped: everything happens within one group of $n$ genotypes.
+
 ---
 
-### OLS conditioning
+### What the regression should estimate
 
-For treatment $j$ with conditioning set $A_j$ (a subset of other treatment
-labels), the OLS model within group $k$ is
+Let $\mathbf{P} = \mathbf{I} - \mathbf{1}\mathbf{1}^\top/n$ be the centring
+matrix. For treatment $j$ with conditioning set $A$ (a subset of the other
+treatment labels), the target is the regression among the **true** effects of
+these genotypes,
 
 $$
-\hat{\boldsymbol{\tau}}_{jk}
-  = \mathbf{X}_{jk}\,\hat{\boldsymbol{\beta}}_{jk}
-  + \tilde{\boldsymbol{\tau}}_{jk},
+\boldsymbol{\beta}_j = \mathbf{S}_{AA}^{-1}\mathbf{S}_{Aj},
 \qquad
-\mathbf{X}_{jk}
-  = \bigl[\mathbf{1},\; \hat{\boldsymbol{\tau}}_{A_j k}\bigr],
+\mathbf{S} = \boldsymbol{\tau}^\top \mathbf{P}\, \boldsymbol{\tau},
 $$
 
-where $\mathbf{X}_{jk}$ is the $n_k \times (|A_j| + 1)$ design matrix
-(intercept plus one column per conditioning treatment). The OLS estimate is
+and the adjusted index we want is the residual of that regression,
+$\boldsymbol{\delta}_j = \mathbf{P}(\boldsymbol{\tau}_j - \boldsymbol{\tau}_A\boldsymbol{\beta}_j)$:
+the part of each genotype's true effect at $j$ not linearly predictable from
+its true effects in $A$.
+
+The same cross-products of the BLUEs carry the error with them:
 
 $$
-\hat{\boldsymbol{\beta}}_{jk}
-  = \bigl(\mathbf{X}_{jk}^\top \mathbf{X}_{jk}\bigr)^{-1}
-    \mathbf{X}_{jk}^\top\,\hat{\boldsymbol{\tau}}_{jk}.
+\operatorname{E}\bigl(\hat{\boldsymbol{\tau}}^\top \mathbf{P}\,\hat{\boldsymbol{\tau}}\bigr)
+  = \mathbf{S} + \mathbf{K},
+\qquad
+K_{\ell m} = \operatorname{tr}(\mathbf{P}\mathbf{C}_{\ell m}).
 $$
 
-The first element of $\hat{\boldsymbol{\beta}}_{jk}$ is the intercept; the
-remaining elements are the OLS slopes with respect to each conditioning
-treatment. Only the slopes are stored in `res$beta`.
+So $\tilde{\mathbf G} = (\hat{\mathbf S} - \mathbf K)/(n-1)$, the **realised
+genetic covariance**, is an unbiased estimate of the covariance among the
+true effects. It plays the role that the REML G-matrix plays in
+`randomRegress()`, and is returned in `res$Gmat`.
 
 ---
 
-### The adjusted index
+### The slope: Fuller-corrected or OLS
 
-The **adjusted index** $\tilde{\boldsymbol{\tau}}_{jk}$ is the vector of OLS
-residuals:
+Regressing BLUEs on BLUEs by ordinary least squares,
+$\hat{\boldsymbol\beta}^{\text{OLS}}_j = \hat{\mathbf S}_{AA}^{-1}\hat{\mathbf S}_{Aj}$,
+ignores $\mathbf K$. The error in the conditioning BLUEs **attenuates** the
+slope towards zero, by a factor close to their reliability, and the bias does
+not shrink as $n$ grows. The OLS index then still partly rewards a high
+baseline.
+
+The default `method = "fuller"` uses Fuller's (1987) modified
+measurement-error estimator. With $Z = \{j\} \cup A$, let $\hat\lambda$ be
+the smallest root of $|\hat{\mathbf S}_{ZZ} - \lambda\mathbf K_{ZZ}| = 0$,
+$\hat k = 1$ if $\hat\lambda \ge 1 + 1/(n-1)$ and
+$\hat k = \hat\lambda - 1/(n-1)$ otherwise, and
+$\hat{\mathbf H} = \hat{\mathbf S}_{ZZ} - \hat k\,\mathbf K_{ZZ}$. Then
 
 $$
-\tilde{\boldsymbol{\tau}}_{jk}
-  = \hat{\boldsymbol{\tau}}_{jk}
-  - \mathbf{X}_{jk}\,\hat{\boldsymbol{\beta}}_{jk}
-  = \bar{\mathbf{H}}_{jk}\,\hat{\boldsymbol{\tau}}_{jk},
+\tilde{\boldsymbol{\beta}}_j
+  = \Bigl(\hat{\mathbf H}_{AA} + \tfrac{\alpha}{n-1}\mathbf K_{AA}\Bigr)^{-1}
+    \hat{\mathbf H}_{Aj}.
 $$
 
-where $\bar{\mathbf{H}}_{jk} = \mathbf{I} - \mathbf{X}_{jk}
-(\mathbf{X}_{jk}^\top\mathbf{X}_{jk})^{-1}\mathbf{X}_{jk}^\top$
-is the hat-matrix annihilator. Its variance–covariance matrix is
+- When the data show a clear genetic signal ($\hat\lambda$ well above 1),
+  $\hat k = 1$ and the full error is removed. Otherwise only as much is
+  removed as keeps $\hat{\mathbf H}$ positive definite; `res$kfac` records
+  $\hat k$.
+- $\alpha$ (argument `alpha`, default 1) keeps the estimator stable in small
+  groups. With $\alpha = 1$ the slope is close to unbiased from about 15
+  genotypes; larger values give a steadier slope that is shrunk towards zero.
+
+The trade-off at the group sizes this approach is meant for (around 20
+genotypes): removing the bias adds variance. The Fuller slope is close to
+unbiased and its index does not reward a high baseline, but the OLS slope is
+less variable, and the OLS index is usually somewhat closer to the true index
+in mean square. Use `method = "ols"` when that matters more than removing the
+baseline.
+
+---
+
+### The adjusted index and its precision
+
+For either slope, the adjusted index is
 
 $$
-\operatorname{Var}(\tilde{\boldsymbol{\tau}}_{jk})
-  = \sigma_{jk}^2\,\bar{\mathbf{H}}_{jk},
-\qquad df = n_k - |A_j| - 1,
+\hat{\boldsymbol{\delta}}_j
+  = \mathbf{P}\bigl(\hat{\boldsymbol{\tau}}_j - \hat{\boldsymbol{\tau}}_A\boldsymbol{\beta}_j\bigr),
 $$
 
-where $\sigma_{jk}$ is the OLS residual standard deviation stored in
-`res$sigmat`.
+which is centred within each group. It is a linear combination of the BLUEs,
+so, treating the slope as fixed, its variance follows directly from
+$\mathbf C$:
 
-The adjusted index is:
+$$
+\operatorname{Var}(\hat{\boldsymbol{\delta}}_j) = \mathbf{P}\mathbf{V}_j\mathbf{P},
+\qquad
+\mathbf{V}_j = \sum_{p,q} c_p c_q\, \mathbf{C}_{pq},
+\qquad \mathbf c = (1, -\boldsymbol\beta_j^\top)^\top,
+$$
 
-- **zero-mean** within each group by construction (OLS residuals are
-  mean-zero)
-- **orthogonal** to the conditioning treatment BLUEs within each group
-- on a **genotype-deviation** scale — it measures how much each genotype
-  deviates from the group-average relationship between treatments
+with $p, q$ running over the levels $(j, A_1, \ldots)$. This is the same
+calculation `randomRegress()` uses for the prediction error variance of an
+adjusted BLUP. The standard errors in `se.*` are the square roots of the
+diagonal of $\mathbf{P}\mathbf{V}_j\mathbf{P}$. They measure how precisely
+each index is estimated, not how much genotypes differ.
+
+`res$sigmat` holds $\mathbf c^\top\tilde{\mathbf G}_{ZZ}\mathbf c$, the
+estimated variance of the **true** index among genotypes: the analogue of the
+conditional genetic variance in `randomRegress()`. It is a spread, not a
+precision, and is negative when the index shows no genetic variation beyond
+its estimation error (`fixedRegress()` warns when that happens).
+
+Under OLS the index is exactly uncorrelated with the *estimated* baseline but
+correlated with the *true* baseline. Under Fuller it is the other way round:
+close to uncorrelated with the true baseline, but negatively correlated with
+the estimated one, because the error in the baseline BLUEs enters the index
+with weight $-\boldsymbol\beta_j$.
 
 ---
 
 ### Tukey HSD for the adjusted index
 
 `fixedRegress()` also computes a **Tukey HSD** for pairwise genotype
-comparisons on the response-index scale within each group:
+comparisons on the adjusted-index scale within each group:
 
 $$
-\text{HSD}_{jk}
-  = \frac{\overline{\text{SED}}_{jk}}{\sqrt{2}}\,
-    q_{0.95;\,n_k,\,df_{jk}},
+\text{HSD}_{j}
+  = \frac{\overline{\text{SED}}_{j}}{\sqrt{2}}\,
+    q_{0.95;\,n,\,\nu},
+\qquad
+\text{SED}_{gh}^2 = V_{j,gg} + V_{j,hh} - 2V_{j,gh},
 $$
 
-where $\overline{\text{SED}}_{jk}$ is the mean standard error of a
-genotype-pair difference derived from $\operatorname{Var}(\tilde{\boldsymbol{\tau}}_{jk})$
-and $q_{0.95;\,n,\,df}$ is the upper 5% point of the Studentised range
-distribution.
+where $\overline{\text{SED}}_{j}$ is the mean over genotype pairs,
+$q_{0.95;\,n,\,\nu}$ is the upper 5% point of the Studentised range
+distribution, and $\nu$ is the residual degrees of freedom of the mixed model
+(`model$nedf`).
 
 ---
 
@@ -163,16 +227,19 @@ distribution.
 
 The same four schemes as `randomRegress()` are available:
 
-| Scheme | $A_j$ for treatment $j$ | OLS model | Best for |
+| Scheme | $A_j$ for treatment $j$ | Regression | Best for |
 |--------|-------------------------|-----------|----------|
-| `"baseline"` (default) | $\{\text{levs}[1]\}$ only | Simple regression ($df = n-2$) | Comparing all treatments to one baseline |
+| `"baseline"` (default) | $\{\text{levs}[1]\}$ only | Simple regression | Comparing all treatments to one baseline |
 | `"sequential"` | $\{\text{levs}[1], \ldots, \text{levs}[j-1]\}$ | Multiple regression | Orthogonal response components (Gram–Schmidt) |
 | `"partial"` | All other treatments | Multiple regression | Partial regression residuals |
 | `"custom"` | User-specified | Simple or multiple | Bespoke experimental logic |
 
-Under `"sequential"` conditioning the residuals from treatment $j$ are
-uncorrelated with all preceding treatment BLUEs — a Gram–Schmidt
-orthogonalisation of the BLUE space.
+Under `"sequential"` conditioning the adjusted components are a Gram–Schmidt
+orthogonalisation: of the true effects (through $\tilde{\mathbf G}$) for the
+corrected slope, and of the BLUEs themselves for OLS. `res$TGmat` holds
+$\mathbf T\tilde{\mathbf G}\mathbf T^\top$ for each group, which is diagonal
+under `"sequential"` with the plain moment slope (`alpha = 0`,
+$\hat k = 1$) and close to diagonal otherwise.
 
 ---
 
@@ -209,7 +276,7 @@ dat$Column <- factor(dat$Column)
 We fit a **fixed Treatment × Site × Variety model** with site-within-replicate
 random effects and a spatial residual structure. Variety must be in the fixed
 effects so that `predict()` returns true BLUEs for every Treatment × Site ×
-Variety combination — the raw material for the OLS regressions in
+Variety combination — the raw material for the regressions in
 `fixedRegress()`.
 
 ```{r fit_model}
@@ -230,13 +297,16 @@ model <- update(model)
 ### Running `fixedRegress()`
 
 `fixedRegress()` calls `predict()` internally using the `term` argument as
-the `classify`. The `by` argument splits the analysis so that separate OLS
-regressions are performed within each site:
+the `classify`, with `vcov = TRUE` so that the variance matrix of the BLUEs is
+available. The `by` argument splits the analysis so that separate regressions
+are performed within each site; the predictions are then made one site at a
+time, which avoids forming the variance matrix for all sites at once:
 
 ```{r run_fr_baseline}
 #| eval: !expr asreml_ok
 #| cache: true
 #| dependson: fit_model
+#| cache.extra: !expr tools::md5sum("../R/fixedRegress.R")
 res_base <- fixedRegress(
   model,
   term = "Treatment:Site:Variety",
@@ -266,7 +336,7 @@ head(res_base$blues)
 ## Example 1: Baseline conditioning
 
 `type = "baseline"` (the default) regresses each non-first treatment on
-`levs[1]` (T0) alone — a simple OLS regression with one conditioning
+`levs[1]` (T0) alone — a simple regression with one conditioning
 treatment per group. This is the most interpretable scheme: T0 BLUEs
 represent a genotype's baseline performance; the adjusted index for T1 and T2
 represents how much each genotype over- or under-performs relative to what its
@@ -283,7 +353,7 @@ res_base <- fixedRegress(
 )
 ```
 
-The OLS slopes $\hat{\beta}$ for each conditioned treatment within each site
+The slopes $\tilde{\beta}$ for each conditioned treatment within each site
 are stored in `res$beta`:
 
 ```{r beta_baseline}
@@ -292,22 +362,59 @@ res_base$beta$T1
 res_base$beta$T2
 ```
 
-A slope $\hat{\beta} > 1$ means the conditioned treatment varies *more* across
-genotypes than the baseline; $\hat{\beta} < 1$ means it varies *less*. The
-residual standard deviations $\hat{\sigma}_{jk}$ (one per conditioned treatment
-per group) are in `res$sigmat`:
+The slope is the regression coefficient of the true conditioned-level effects
+on the true baseline effects: it combines their genetic correlation with the
+ratio of their genetic spreads. The estimated variances of the true adjusted
+indices (one per conditioned treatment per group) are in `res$sigmat`:
 
 ```{r sigmat}
 #| eval: !expr asreml_ok
 res_base$sigmat
 ```
 
+These are spreads among genotypes, not precisions. A negative value, as at
+several sites here, means the adjusted indices at that site vary no more than
+their estimation error alone would make them: there is no detectable genetic
+variation in the adjusted response, and differences between genotypes there
+should not be over-interpreted. `fixedRegress()` warns when this happens.
+
+How reliable the BLUEs are at each level matters for the correction: the lower
+the reliability of the baseline BLUEs, the more the OLS slope is attenuated.
+`res$reliability` gives $1 - K_{\ell\ell}/\hat S_{\ell\ell}$, the estimated
+share of the spread of the BLUEs that is genetic, and `res$kfac` flags groups
+where Fuller's estimator could not remove the full error ($\hat k < 1$):
+
+```{r reliability}
+#| eval: !expr asreml_ok
+round(res_base$reliability, 2)
+res_base$kfac
+```
+
+### Fuller-corrected versus OLS slope
+
+`method = "ols"` gives the ordinary least-squares slope instead. Comparing the
+two shows the attenuation that the correction removes:
+
+```{r ols_compare}
+#| eval: !expr asreml_ok
+res_ols <- fixedRegress(
+  model,
+  term   = "Treatment:Site:Variety",
+  by     = "Site",
+  levs   = levs,
+  method = "ols"
+)
+data.frame(Site   = res_base$beta$T1$Site,
+           OLS    = res_ols$beta$T1$T0,
+           Fuller = res_base$beta$T1$T0)
+```
+
 ---
 
 ## Example 2: Sequential conditioning
 
-`type = "sequential"` performs a Gram–Schmidt orthogonalisation of the BLUE
-space. Treatment $j$ is regressed on all preceding treatments, so the response
+`type = "sequential"` performs a Gram–Schmidt orthogonalisation of the
+genetic effects. Treatment $j$ is regressed on all preceding treatments, so the response
 index for T2 captures the genetic variation in high-nitrogen response that is
 *not* already explained by baseline performance or low-nitrogen response.
 
@@ -339,8 +446,8 @@ res_seq$beta$T2
 
 `type = "partial"` regresses each treatment on *all other* treatments
 simultaneously. The adjusted index is the partial regression residual —
-the genetic variation in treatment $j$ that is independent of all other
-treatment BLUEs. This is the most conservative scheme: it removes the maximum
+the genetic variation in treatment $j$ that is not linearly predictable from
+all the other treatments. This is the most conservative scheme: it removes the maximum
 amount of shared genetic variation before extracting the residual.
 
 ```{r partial}
@@ -392,11 +499,13 @@ three-treatment design.
 
 The regression plot shows the raw BLUEs of each conditioned treatment (y-axis)
 against the BLUEs of its conditioning treatment (x-axis). Each panel
-corresponds to one group × treatment pair. A **dotted OLS regression line** is
-drawn through the data with the slope $\hat{\beta}$ annotated in the top-left
-corner of each panel.
+corresponds to one group × treatment pair. A **dotted regression line** is
+drawn through the group means with the slope from `fixedRegress()` annotated
+in the top-left corner of each panel. With the default Fuller-corrected slope
+the line is steeper than a least-squares line through the points would be,
+because it corrects for the error in the x-axis BLUEs.
 
-Unlike the random-effects analogue, the OLS line **does not pass through the
+Unlike the random-effects analogue, the line **does not pass through the
 origin** because BLUEs retain the treatment fixed-effect mean. With
 `centre = TRUE` (the default), within-group means are subtracted from both axes
 so that the zero reference lines fall at the centre of each panel and the
@@ -426,13 +535,18 @@ print(p_reg_raw)
 
 The quadrant plot shows the two components of treatment response directly:
 the **x-axis** carries the unconditional T0 BLUE (baseline) and the
-**y-axis** carries the adjusted index (OLS residual). Dotted zero reference
-lines divide each panel into four quadrants.
+**y-axis** carries the adjusted index. Dotted zero reference lines divide each
+panel into four quadrants.
 
-The adjusted index y-axis is always zero-centred (OLS residuals are
-mean-zero by construction). The x-axis is centred by subtracting within-group
-means when `centre = TRUE` (the default), keeping the quadrant interpretation
-valid:
+The adjusted index y-axis is always zero-centred (the index is centred within
+each group by construction). With the Fuller-corrected slope the cloud of
+points tilts slightly downwards: the error in the T0 BLUEs enters the index
+with weight $-\tilde\beta$, so the index is negatively correlated with the
+*estimated* baseline even though it is close to uncorrelated with the true
+one. With `method = "ols"` the cloud is flat by construction.
+
+The x-axis is centred by subtracting within-group means when
+`centre = TRUE` (the default), keeping the quadrant interpretation valid:
 
 | Quadrant | Baseline | Adjusted index | Interpretation |
 |----------|-----------|----------------|----------------|
@@ -573,7 +687,7 @@ directly with `+`:
 p_titled <- plot_fixedRegress(res_base, type = "quadrant") +
   ggplot2::ggtitle(
     "Genotype baseline vs nitrogen adjusted index",
-    subtitle = "Baseline OLS conditioning — 4 sites"
+    subtitle = "Baseline conditioning, Fuller-corrected slope — 4 sites"
   )
 print(p_titled)
 ```
@@ -588,9 +702,13 @@ print(p_titled)
 |---------|------|-------------|
 | `blues` | Data frame | Raw BLUEs + adjusted indices (`adj.*`) + standard errors (`se.*`) + Tukey HSD (`HSD.*`) per genotype × group |
 | `beta` | Named list | One data frame per conditioned treatment; each data frame has the grouping column plus one slope column per conditioning treatment |
-| `sigmat` | Matrix | Residual standard deviations $\hat{\sigma}_{jk}$, dimensions $n_\text{groups} \times n_\text{cond}$ |
+| `sigmat` | Matrix | Estimated variance of the true adjusted index, $n_\text{groups} \times n_\text{cond}$ |
+| `Gmat` | Named list | Realised genetic covariance $\tilde{\mathbf G}$ among `levs`, one matrix per group |
+| `TGmat` | Named list | $\mathbf T\tilde{\mathbf G}\mathbf T^\top$ per group (`base.*` / `adj.*` labels) |
+| `lambda`, `kfac` | Matrices | Fuller's $\hat\lambda$ and $\hat k$, $n_\text{groups} \times n_\text{cond}$ (`NA` for OLS) |
+| `reliability` | Matrix | Estimated reliability of the BLUEs, $n_\text{groups} \times$ `length(levs)` |
 | `cond_list` | Named list | Resolved conditioning structure |
-| `type` | Character | Conditioning scheme used |
+| `type`, `method`, `alpha` | | Arguments used |
 
 ---
 
@@ -602,6 +720,8 @@ print(p_titled)
 | Orthogonal (Gram–Schmidt) | `type = "sequential"` |
 | Partial regression residuals | `type = "partial"` |
 | Bespoke conditioning | `type = "custom", cond = list(...)` |
+| Corrected slope (default) | `method = "fuller"`, tuned by `alpha` |
+| Ordinary least-squares slope | `method = "ols"` |
 | Split by site / group | `by = "Site"` |
 | No grouping (one regression) | `by = NULL` (default) |
 | Regression scatter plot | `plot_fixedRegress(res, type = "regress")` |
@@ -617,6 +737,8 @@ print(p_titled)
 ---
 
 ## References
+
+Fuller, W. A. (1987). *Measurement Error Models*. Wiley, New York.
 
 Lemerle, D., Smith, A., Verbeek, B., Koetz, E., Lockley, P. & Martin, P. (2006).
 Incremental crop tolerance to weeds: A measure for selecting competitive ability

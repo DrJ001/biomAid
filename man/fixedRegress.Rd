@@ -11,6 +11,8 @@ fixedRegress(
   levs = NULL,
   type = "baseline",
   cond = NULL,
+  method = c("fuller", "ols"),
+  alpha = 1,
   min_obs = NULL,
   ...
 )
@@ -24,25 +26,35 @@ the decomposed factor and the genotype factor, e.g.
 for a multivariate (multi-trait) model.}
 
 \item{by}{Optional character string naming a factor in \code{term} to split
-the analysis by (e.g. \code{"Site"}).  Separate regressions are performed
-within each level of \code{by}.  When \code{NULL} (default) the regression is
-performed over all observations jointly.}
+the analysis by (e.g. \code{"Site"}), or several factors joined by \code{":"}.
+Separate regressions are performed within each level of \code{by}, and the
+predictions (with their variance matrix) are obtained one group at a
+time.  When \code{NULL} (default) the regression is performed over all
+observations jointly.}
 
 \item{levs}{Character vector of length \eqn{\ge 2} naming the levels to
-decompose — treatment labels or trait names, depending on what the
+decompose: treatment labels or trait names, depending on what the
 decomposed factor in \code{term} indexes.  The first element is the baseline for
 \code{type = "baseline"} and \code{type = "sequential"}.  Cannot be \code{NULL}.}
 
 \item{type}{Conditioning scheme.  One of \code{"baseline"} (default),
-\code{"sequential"}, \code{"partial"}, or \code{"custom"}.  See \strong{Description}.}
+\code{"sequential"}, \code{"partial"}, or \code{"custom"}.  See \strong{Details}.}
 
 \item{cond}{Named list required when \code{type = "custom"}.  Each name must
 be a level from \code{levs}; each value is \code{NULL} (unconditional)
 or a character vector of conditioning levels.  Levels
 absent from \code{cond} are treated as unconditional.}
 
+\item{method}{Slope estimator: \code{"fuller"} (default; corrected for error in
+the conditioning BLUEs) or \code{"ols"} (ordinary least squares).  The index,
+SEs and HSDs are formed in the same way for both.  See \strong{Details}.}
+
+\item{alpha}{Non-negative tuning constant for \code{method = "fuller"}.  The
+default \code{1} leaves the slope close to unbiased; larger values give a
+steadier slope that is shrunk towards zero.  Ignored for \code{"ols"}.}
+
 \item{min_obs}{Minimum number of genotypes with non-missing BLUEs in all
-required levels for a regression to be attempted.  Defaults to
+levels of \code{levs} for a group to be analysed.  Defaults to
 \eqn{\max(5,\; 2(|A_j|_{\max} + 1))}.  Groups below this threshold
 produce a warning and are omitted.}
 
@@ -53,76 +65,145 @@ produce a warning and are omitted.}
 A named list with the following elements:
 \describe{
 \item{\code{blues}}{Data frame with columns: the grouping variable (or
-\code{"Group"} when \code{by = NULL}), \code{Genotype}, one raw BLUE column per
-element of \code{levs}, one \verb{adj.<lev>} column per conditioned level
-(adjusted indices / OLS residuals), one \verb{se.<lev>} column (residual
-standard errors), and one \verb{HSD.<lev>} column (Tukey HSD for pairwise
-genotype comparisons on the adjusted-index scale).}
-\item{\code{beta}}{Named list of length \eqn{n_{\text{cond}}}.  Each element
-\code{beta[["<lev>"]]} is a data frame with the grouping variable plus one
-column per conditioning level, giving the OLS regression
-coefficients estimated within each group.}
-\item{\code{sigmat}}{Numeric matrix of dimensions
-\eqn{n_{\text{groups}} \times n_{\text{cond}}} containing the residual
-standard deviation \eqn{\sigma_j} from each OLS regression.}
+\code{"Group"} when \code{by = NULL}), the genotype factor, one raw BLUE column
+per element of \code{levs}, one \verb{adj.<lev>} column per conditioned level
+(adjusted indices, centred within group), one \verb{se.<lev>} column
+(standard errors of the indices), and one \verb{HSD.<lev>} column (Tukey
+HSD for pairwise genotype comparisons on the adjusted-index scale).}
+\item{\code{beta}}{Named list with one data frame per conditioned level,
+holding the grouping variable plus one slope column per conditioning
+level.}
+\item{\code{sigmat}}{Numeric matrix, groups \eqn{\times} conditioned levels,
+of the estimated variance among genotypes of the \emph{true} adjusted index,
+\eqn{\bm{c}^\top\tilde{\bm{G}}_{ZZ}\,\bm{c}}: the fixed-effects analogue
+of the conditional genetic variance in \code{\link[=randomRegress]{randomRegress()}}.  It is a
+spread, not a precision, and can be negative when the index has no
+detectable genetic signal.}
+\item{\code{Gmat}}{Named list, one element per group, of the realised genetic
+covariance matrix \eqn{\tilde{\bm{G}}} among \code{levs}.  It need not be
+positive definite.}
+\item{\code{TGmat}}{Named list, one element per group, of
+\eqn{\bm{T}\tilde{\bm{G}}\bm{T}^\top}, where \eqn{\bm{T}} is the
+identity with row \eqn{j} holding \eqn{-\bm{\beta}_j} in the columns
+\eqn{A_j}.  Rows and columns are labelled \verb{base.<lev>} for
+unconditioned and \verb{adj.<lev>} for conditioned levels.}
+\item{\code{lambda}, \code{kfac}}{Groups \eqn{\times} conditioned levels matrices
+of Fuller's \eqn{\hat\lambda} and \eqn{\hat k} (\code{NA} for
+\code{method = "ols"}).  \eqn{\hat k < 1} flags a group where the data could
+not support subtracting the full error variance.}
+\item{\code{reliability}}{Groups \eqn{\times} \code{levs} matrix of
+\eqn{1 - K_{\ell\ell}/\hat S_{\ell\ell}}, the estimated reliability of
+the BLUEs at each level: the share of their spread that is genetic.}
 \item{\code{cond_list}}{The resolved conditioning structure (named list).}
-\item{\code{type}}{The \code{type} argument used.}
+\item{\code{type}, \code{method}, \code{alpha}}{The arguments used.}
 }
 }
 \description{
 The fixed-effects (BLUE) analogue of \code{\link[=randomRegress]{randomRegress()}}.  For each group
-defined by the \code{by} argument, the function regresses the BLUEs of each
-conditioned level on the BLUEs of its conditioning set using ordinary
-least squares, returning an \strong{adjusted index} (regression residual) for
-every genotype.
+defined by \code{by}, the BLUEs of each conditioned level are regressed on the
+BLUEs of its conditioning set, and an \strong{adjusted index} is returned for
+every genotype: the part of its conditioned-level effect not linearly
+predictable from its conditioning-level effects.
 
 As in \code{\link[=randomRegress]{randomRegress()}}, the decomposed dimension may hold multiple
-\strong{treatments} or multiple \strong{traits} — levels applied to, or measured on,
+\strong{treatments} or multiple \strong{traits}: levels applied to, or measured on,
 the same plants within one experiment, so that a regression between them is
 meaningful.  For treatments, \code{term = "Treatment:Genotype"} with \code{levs}
 naming the treatment labels; for traits, a multivariate model gives
 \code{term = "trait:Genotype"} with \code{levs} naming the traits.  The \code{levs[1]}
 baseline and the adjusted indices are interpreted exactly as described in
-\code{\link[=randomRegress]{randomRegress()}} — as \emph{efficiency} and \emph{responsiveness} where the levels
+\code{\link[=randomRegress]{randomRegress()}}: as \emph{efficiency} and \emph{responsiveness} where the levels
 are treatments, and as one trait adjusted for another where they are traits.
 
 The second dimension is supplied explicitly here through \code{by}, rather than
 being recovered from a composite factor label as \code{\link[=randomRegress]{randomRegress()}} must do:
 a \code{by} group in \code{fixedRegress()} plays the role of a \emph{section} there.
-
-For level \eqn{j} with conditioning set \eqn{A_j} of size
-\eqn{a = |A_j|}, the OLS fit is:
-
+}
+\details{
+\strong{Notation.}  Within a group of \eqn{n} genotypes, let
+\eqn{\hat{\bm{\tau}}_\ell} be the \eqn{n}-vector of BLUEs at level
+\eqn{\ell}, \eqn{\bm{C}_{\ell m}} the \eqn{n \times n} block of their
+variance matrix (from \code{predict(..., vcov = TRUE)}) for levels \eqn{\ell}
+and \eqn{m}, and \eqn{\bm{P} = \bm{I} - \bm{1}\bm{1}^\top/n} the centring
+matrix.  Define the centred cross-products of the BLUEs and their error
+part,
 \deqn{
-  \hat{\bm{\tau}}_j = \bm{X}_j \hat{\bm{\beta}}_j + \tilde{\bm{\tau}}_j,
+  \hat{\bm{S}} = \hat{\bm{\tau}}^\top \bm{P}\, \hat{\bm{\tau}},
   \qquad
-  \bm{X}_j = \bigl[\bm{1},\; \hat{\bm{\tau}}_{A_j}\bigr]
+  K_{\ell m} = \mathrm{tr}(\bm{P}\bm{C}_{\ell m}),
+}
+so that \eqn{E(\hat{\bm{S}}) = \bm{S} + \bm{K}}, where \eqn{\bm{S}} is the
+same cross-product of the \emph{true} genotype effects.  The \strong{realised genetic
+covariance} \eqn{\tilde{\bm{G}} = (\hat{\bm{S}} - \bm{K})/(n-1)} plays the
+role that the REML G-matrix plays in \code{\link[=randomRegress]{randomRegress()}}.
+
+\strong{Slope.}  For level \eqn{j} with conditioning set \eqn{A = A_j}, the
+target is the realised regression among the true effects,
+\eqn{\bm{\beta}_j = \bm{S}_{AA}^{-1}\bm{S}_{Aj}}.  Two estimators are
+offered through \code{method}:
+\describe{
+\item{\code{"fuller"} (default)}{Fuller's (1987, Sec. 2.5) modified
+measurement-error estimator.  With \eqn{Z = \{j\} \cup A},
+\eqn{\hat\lambda} the smallest root of
+\eqn{|\hat{\bm{S}}_{ZZ} - \lambda\bm{K}_{ZZ}| = 0},
+\eqn{\hat k = 1} if \eqn{\hat\lambda \ge 1 + 1/(n-1)} and
+\eqn{\hat k = \hat\lambda - 1/(n-1)} otherwise, and
+\eqn{\hat{\bm{H}} = \hat{\bm{S}}_{ZZ} - \hat k\,\bm{K}_{ZZ}},
+\deqn{
+      \tilde{\bm{\beta}}_j =
+      \Bigl(\hat{\bm{H}}_{AA} + \tfrac{\alpha}{n-1}\bm{K}_{AA}\Bigr)^{-1}
+      \hat{\bm{H}}_{Aj}.
+    }
+It corrects the attenuation caused by error in the conditioning BLUEs,
+is always defined, and is close to unbiased with \eqn{\alpha = 1} from
+about 15 genotypes.  The adjusted index then does not reward a high
+baseline.}
+\item{\code{"ols"}}{The ordinary least-squares slope
+\eqn{\hat{\bm{S}}_{AA}^{-1}\hat{\bm{S}}_{Aj}} (regression of BLUEs on
+BLUEs with an intercept).  It is attenuated towards zero by the error
+in the conditioning BLUEs, by an amount that depends on their
+reliability and does not shrink as \eqn{n} grows, so the adjusted
+index partly reflects the true baseline.  At about 20 genotypes it is,
+however, the less variable of the two, and its index is typically
+closer to the true index in mean square.}
 }
 
-where \eqn{\hat{\bm{\tau}}_j} and \eqn{\hat{\bm{\tau}}_{A_j}} are the
-\eqn{n}-vectors of predicted values (BLUEs) for level \eqn{j} and its
-conditioning set across genotypes.  The \strong{adjusted index}
-\eqn{\tilde{\bm{\tau}}_j = \bar{\bm{H}}_j \hat{\bm{\tau}}_j} is the
-vector of OLS residuals, where
-\eqn{\bar{\bm{H}}_j = \bm{I} - \bm{X}_j(\bm{X}_j^\top\bm{X}_j)^{-1}\bm{X}_j^\top}
-is the hat-matrix annihilator.  Its variance--covariance matrix is
-\eqn{\sigma_j^2\bar{\bm{H}}_j} with \eqn{df = n - a - 1} degrees of
-freedom.
+\strong{Adjusted index and precision.}  Whichever slope \eqn{\bm{\beta}_j} is
+used, the adjusted index is
+\eqn{\hat{\bm{\delta}}_j = \bm{P}(\hat{\bm{\tau}}_j - \hat{\bm{\tau}}_A\bm{\beta}_j)},
+a linear function of the BLUEs.  Treating the slope as fixed, its variance
+is \eqn{\bm{P}\bm{V}_j\bm{P}} with
+\eqn{\bm{V}_j = \sum_{p,q} c_p c_q \bm{C}_{pq}} over the levels
+\eqn{(j, A_1, \ldots)} and \eqn{\bm{c} = (1, -\bm{\beta}_j^\top)^\top},
+exactly as \code{\link[=randomRegress]{randomRegress()}} forms its prediction error variances.  The
+standard error of a difference between two genotypes is
+\eqn{\sqrt{V_{j,gg} + V_{j,hh} - 2V_{j,gh}}}, and the Tukey HSD uses the
+studentised range for \eqn{n} means on the residual degrees of freedom of
+the mixed model (\code{model$nedf}).  Uncertainty in the slope itself is ignored,
+as \code{\link[=randomRegress]{randomRegress()}} ignores uncertainty in the estimated G-matrix.
 
-The same four conditioning schemes as \code{\link[=randomRegress]{randomRegress()}} are available
-via the \code{type} argument:
+Because the precision comes from the BLUE variance matrix rather than from
+the scatter about the regression line, the SEs and HSDs measure how
+precisely each index is estimated, not how much genotypes differ.
 
+\strong{Interpretation.}  Under \code{"ols"} the index is exactly orthogonal to the
+\emph{estimated} baseline BLUEs but correlated with the \emph{true} baseline.  Under
+\code{"fuller"} it is the reverse: close to uncorrelated with the true baseline,
+but negatively correlated with the estimated one, because the error in the
+conditioning BLUEs enters the index with weight \eqn{-\bm{\beta}_j}.
+
+\strong{Conditioning schemes.}  The same four schemes as \code{\link[=randomRegress]{randomRegress()}} are
+available via \code{type}:
 \describe{
 \item{\code{"baseline"} (default)}{Each non-first level regressed on
-\code{levs[1]} alone (simple regression, \eqn{df = n-2}).}
+\code{levs[1]} alone.}
 \item{\code{"sequential"}}{Level \eqn{j} regressed on all preceding
-levels \code{levs[1:(j-1)]} (multiple regression).  By the
-Gram--Schmidt property, residuals from level \eqn{j} are
-uncorrelated with all previous BLUEs.}
+levels \code{levs[1:(j-1)]}.  With the moment slope
+(\code{method = "fuller"}, \code{alpha = 0}, \eqn{\hat k = 1}) this is the
+Gram--Schmidt decomposition of \eqn{\tilde{\bm{G}}} and \code{TGmat} is
+diagonal; otherwise it is approximately so.}
 \item{\code{"partial"}}{Each level regressed on all other levels
-simultaneously.  Residuals are partial regression residuals,
-uncorrelated with the conditioning set but not necessarily with each
-other.}
+simultaneously.}
 \item{\code{"custom"}}{Conditioning set for each level supplied
 explicitly via \code{cond}.}
 }
@@ -131,36 +212,40 @@ explicitly via \code{cond}.}
 \dontrun{
 ## Baseline: T1 and T2 each regressed on T0 within each Site
 res_base <- fixedRegress(model,
-                            term = "Treatment:Site:Genotype",
-                            by   = "Site",
-                            levs = c("T0","T1","T2"))
+                         term = "Treatment:Site:Genotype",
+                         by   = "Site",
+                         levs = c("T0","T1","T2"))
 
-## Sequential: T1|T0, T2|{T0,T1} -- Gram-Schmidt orthogonal residuals
+## The same with the ordinary least-squares slope
+res_ols  <- fixedRegress(model,
+                         term   = "Treatment:Site:Genotype",
+                         by     = "Site",
+                         levs   = c("T0","T1","T2"),
+                         method = "ols")
+
+## Sequential: T1|T0, T2|{T0,T1}
 res_seq  <- fixedRegress(model,
-                            term = "Treatment:Site:Genotype",
-                            by   = "Site",
-                            levs = c("T0","T1","T2"),
-                            type = "sequential")
-
-## Partial: each treatment vs all others within each site
-res_part <- fixedRegress(model,
-                            term = "Treatment:Site:Genotype",
-                            by   = "Site",
-                            levs = c("T0","T1","T2"),
-                            type = "partial")
+                         term = "Treatment:Site:Genotype",
+                         by   = "Site",
+                         levs = c("T0","T1","T2"),
+                         type = "sequential")
 
 ## Custom: T0 unconditional, T1|T0, T2|{T0,T1}
 res_cust <- fixedRegress(model,
-                            term = "Treatment:Site:Genotype",
-                            by   = "Site",
-                            levs = c("T0","T1","T2"),
-                            type = "custom",
-                            cond = list(T0 = NULL,
-                                        T1 = "T0",
-                                        T2 = c("T0","T1")))
+                         term = "Treatment:Site:Genotype",
+                         by   = "Site",
+                         levs = c("T0","T1","T2"),
+                         type = "custom",
+                         cond = list(T0 = NULL,
+                                     T1 = "T0",
+                                     T2 = c("T0","T1")))
 }
 
 }
+\references{
+Fuller, W. A. (1987). \emph{Measurement Error Models}. Wiley, New York.
+}
 \seealso{
-\code{\link[=randomRegress]{randomRegress()}}, \code{asreml::predict.asreml()}
+\code{\link[=plot_fixedRegress]{plot_fixedRegress()}}, \code{\link[=randomRegress]{randomRegress()}},
+\code{asreml::predict.asreml()}
 }

@@ -66,14 +66,17 @@ The two \code{type} options are:
 \item{\code{"regress"}}{Grid of scatter plots faceted by BLUP pair (rows) and
 group (columns).  Each panel plots the raw conditioned-level BLUEs
 (y) against the conditioning-level BLUEs (x) for one group × one
-level pair.  A dotted OLS regression line is drawn and the slope
-\eqn{\hat{\beta}} is annotated in the top-left corner of each panel.
-Unlike the random-effects analogue the line need not pass through the
-origin because OLS includes an intercept.}
+level pair.  A dotted regression line is drawn through the group means
+with the slope \eqn{\hat{\beta}} estimated by \code{\link[=fixedRegress]{fixedRegress()}}
+(Fuller-corrected or OLS, according to its \code{method}), and the slope is
+annotated in the top-left corner of each panel.  Unlike the
+random-effects analogue the line need not pass through the origin
+because the regression includes an intercept.  With the
+Fuller-corrected slope the line is steeper than the least-squares line
+through the BLUEs, because it corrects for error in the x-axis BLUEs.}
 \item{\code{"quadrant"}}{Grid of scatter plots faceted by BLUP pair (rows) and
-group (columns).  Each panel plots the adjusted index (OLS residual,
-y) against the unconditional BLUE at the reference level (baseline, x).
-Dotted
+group (columns).  Each panel plots the adjusted index (y) against the
+unconditional BLUE at the reference level (baseline, x).  Dotted
 zero reference lines divide each panel into four quadrants.}
 }
 

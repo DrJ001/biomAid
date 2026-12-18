@@ -2,11 +2,11 @@
 #  plot_fixedRegress.R
 #  ggplot2 visualisation for fixedRegress() output.
 #
-#  Analogous to plot_randomRegress() but for BLUEs / OLS.
+#  Analogous to plot_randomRegress() but for BLUEs.
 #  Key differences from the random-effects version:
 #   - Group column name is dynamic (inferred from blues)
 #   - Genotype column name is dynamic (inferred from blues)
-#   - Regression line has a non-zero OLS intercept
+#   - Regression line has a non-zero intercept (passes through group means)
 #   - No G-matrix; only two plot types: "regress" and "quadrant"
 #  Output data frames standardise group -> "Group", genotype -> "Genotype"
 #  to simplify downstream ggplot2 calls.
@@ -29,6 +29,15 @@ NULL
   nms <- names(res$blues)
   list(grp_col  = nms[1L],
        geno_col = nms[2L])
+}
+
+# Describe the slope estimator recorded in a fixedRegress() result.
+#' @noRd
+.freg_slope_label <- function(res) {
+  switch(if (is.null(res$method)) "" else res$method,
+         fuller = "Fuller-corrected",
+         ols    = "OLS",
+         "fitted")
 }
 
 # ---- Data preparation helpers ------------------------------------------
@@ -67,7 +76,8 @@ NULL
       stringsAsFactors = FALSE
     )
 
-    # Compute OLS intercept per group: mean(y) - beta * mean(x)
+    # Intercept per group so the line passes through the group means:
+    # mean(y) - beta * mean(x)
     grp_stats <- do.call(rbind, lapply(unique(df$Group), function(g) {
       sub <- df[df$Group == g, ]
       b   <- unique(sub$beta)
@@ -237,7 +247,7 @@ NULL
 # ---- Plot builders -------------------------------------------------------
 
 #' @noRd
-.freg_plot_regress <- function(df, hl, centre, theme, ...) {
+.freg_plot_regress <- function(df, hl, centre, theme, slab, ...) {
 
   # One row per Group x pair_label panel for ablines and beta annotation
   panel_df <- unique(df[, c("pair_label", "Group", "beta", "intercept")])
@@ -294,7 +304,8 @@ NULL
                              "Conditioning treatment BLUE",
       y       = if (centre) "Conditioned BLUE (centred)"  else
                              "Conditioned treatment BLUE",
-      caption = "Dotted line: OLS regression within group"
+      caption = paste0("Dotted line: ", slab,
+                       " regression within group, through the group means")
     ) +
     theme +
     ggplot2::theme(
@@ -307,11 +318,12 @@ NULL
 }
 
 #' @noRd
-.freg_plot_quadrant <- function(df, hl, centre, theme, ...) {
+.freg_plot_quadrant <- function(df, hl, centre, theme, slab, ...) {
 
   base_col <- if (is.null(hl)) "#E15759" else "grey78"
 
-  # Horizontal zero line always drawn: y = OLS residual is always centred.
+  # Horizontal zero line always drawn: the adjusted index is centred within
+  # each group.
   # Vertical reference: zero when centred; within-group mean of x when not.
   # The group mean falls in the centre of each column of panels and gives
   # the same above/below average split as zero does in the centred case.
@@ -337,7 +349,7 @@ NULL
     ggplot2::labs(
       x       = if (centre) "Baseline (centred BLUE)" else
                              "Baseline (unconditional BLUE)",
-      y       = "Adjusted index (OLS residual)",
+      y       = paste0("Adjusted index (", slab, " slope)"),
       caption = "Dotted lines at zero divide each panel into four quadrants"
     ) +
     theme +
@@ -367,14 +379,17 @@ NULL
 #'   \item{`"regress"`}{Grid of scatter plots faceted by BLUP pair (rows) and
 #'     group (columns).  Each panel plots the raw conditioned-level BLUEs
 #'     (y) against the conditioning-level BLUEs (x) for one group × one
-#'     level pair.  A dotted OLS regression line is drawn and the slope
-#'     \eqn{\hat{\beta}} is annotated in the top-left corner of each panel.
-#'     Unlike the random-effects analogue the line need not pass through the
-#'     origin because OLS includes an intercept.}
+#'     level pair.  A dotted regression line is drawn through the group means
+#'     with the slope \eqn{\hat{\beta}} estimated by [fixedRegress()]
+#'     (Fuller-corrected or OLS, according to its `method`), and the slope is
+#'     annotated in the top-left corner of each panel.  Unlike the
+#'     random-effects analogue the line need not pass through the origin
+#'     because the regression includes an intercept.  With the
+#'     Fuller-corrected slope the line is steeper than the least-squares line
+#'     through the BLUEs, because it corrects for error in the x-axis BLUEs.}
 #'   \item{`"quadrant"`}{Grid of scatter plots faceted by BLUP pair (rows) and
-#'     group (columns).  Each panel plots the adjusted index (OLS residual,
-#'     y) against the unconditional BLUE at the reference level (baseline, x).
-#'     Dotted
+#'     group (columns).  Each panel plots the adjusted index (y) against the
+#'     unconditional BLUE at the reference level (baseline, x).  Dotted
 #'     zero reference lines divide each panel into four quadrants.}
 #' }
 #'
@@ -502,8 +517,9 @@ plot_fixedRegress <- function(res,
   }
 
   # ---- Build plot --------------------------------------------------------
+  slab <- .freg_slope_label(res)
   switch(type,
-    regress  = .freg_plot_regress( df, hl, centre, theme, ...),
-    quadrant = .freg_plot_quadrant(df, hl, centre, theme, ...)
+    regress  = .freg_plot_regress( df, hl, centre, theme, slab, ...),
+    quadrant = .freg_plot_quadrant(df, hl, centre, theme, slab, ...)
   )
 }

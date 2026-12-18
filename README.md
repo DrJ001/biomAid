@@ -20,7 +20,7 @@ space, there are a lot more functions coming.
 |----------|-------------|
 | [Wald Tests on Fixed-Effect Contrasts](https://DrJ001.github.io/biomAid/waldTest.html) | Mathematical framework and worked examples for `waldTest()` and `plot_waldTest()` |
 | [Multivariate Random Regression](https://DrJ001.github.io/biomAid/randomRegress.html) | Conditioning schemes, baseline/adjusted decomposition, and all plot types for `randomRegress()` and `plot_randomRegress()`, worked through on multi-treatment MET data |
-| [Multivariate Fixed-Effects Regression](https://DrJ001.github.io/biomAid/fixedRegress.html) | OLS conditioning schemes, baseline/adjusted index decomposition, and plot types for `fixedRegress()` and `plot_fixedRegress()` |
+| [Multivariate Fixed-Effects Regression](https://DrJ001.github.io/biomAid/fixedRegress.html) | Corrected and OLS conditioning of BLUEs, baseline/adjusted index decomposition, and plot types for `fixedRegress()` and `plot_fixedRegress()` |
 | [Extracting and Padding Field Trial Layouts](https://DrJ001.github.io/biomAid/padTrial.html) | Step-by-step guide to guard-row removal, missing-plot padding, and Before/After visualisation with `padTrial()` and `plot_padTrial()` |
 | [Multiple Comparison Criteria](https://DrJ001.github.io/biomAid/compare.html) | HSD, LSD, and Bonferroni criteria, by-group comparisons, and all four plot types for `compare()` and `plot_compare()` |
 | [BLUP Accuracy in Multi-Environment Trials](https://DrJ001.github.io/biomAid/accuracy.html) | Mrode accuracy and Cullis H², supported random structures, and all six plot types for `accuracy()` and `plot_accuracy()` |
@@ -260,17 +260,21 @@ names as `res$blups`, read from `res$section` and `res$unit`.
 
 ### `fixedRegress()` — Fixed regression (BLUE-based)
 
-The fixed-effects analogue of `randomRegress()`: regresses BLUEs by OLS within
-each `by` group and returns **baseline and adjusted indices** for every
-genotype, under the same four conditioning schemes. The decomposed dimension
-may hold treatments (`term = "Treatment:Genotype"`) or traits
-(`term = "trait:Genotype"`); a `by` group here plays the role of a *section* in
-`randomRegress()`.
+The fixed-effects analogue of `randomRegress()`: regresses BLUEs on BLUEs
+within each `by` group and returns **baseline and adjusted indices** for every
+genotype, under the same four conditioning schemes. By default the slope is
+Fuller's measurement-error corrected estimator, so the adjusted index does not
+reward a high baseline; `method = "ols"` gives the ordinary least-squares
+slope instead. Either way, standard errors and HSDs are built from the
+variance matrix of the BLUEs. The decomposed dimension may hold treatments
+(`term = "Treatment:Genotype"`) or traits (`term = "trait:Genotype"`); a `by`
+group here plays the role of a *section* in `randomRegress()`.
 
 ```r
 fixedRegress(model, term = "Treatment:Genotype",
              by = NULL, levs = NULL,
              type = "baseline", cond = NULL,
+             method = c("fuller", "ols"), alpha = 1,
              min_obs = NULL, ...)
 ```
 
@@ -282,6 +286,8 @@ fixedRegress(model, term = "Treatment:Genotype",
 | `levs` | Character vector naming the levels to decompose — treatment labels or trait names |
 | `type` | `"baseline"`, `"sequential"`, `"partial"`, or `"custom"` |
 | `cond` | User-supplied conditioning list when `type = "custom"` |
+| `method` | Slope estimator: `"fuller"` (default; corrected for error in the conditioning BLUEs) or `"ols"` |
+| `alpha` | Fuller's tuning constant. `1` (default) is close to unbiased; larger values give a steadier, shrunken slope |
 | `min_obs` | Minimum common genotypes required to fit a regression. `NULL` = auto |
 
 ---
